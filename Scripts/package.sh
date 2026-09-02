@@ -16,8 +16,11 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 cp .build/release/LadderApp "$APP/Contents/MacOS/LadderApp"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-# SPM resource bundle (fonts); Bundle.module finds it in Contents/Resources.
-cp -R .build/release/Ladder_LadderApp.bundle "$APP/Contents/Resources/"
+# Fonts go straight into Contents/Resources so Bundle.main finds them; the
+# SPM-generated Bundle.module accessor only searches next to the executable
+# bundle root (or the absolute .build path) and would crash on other machines.
+cp Sources/LadderApp/Resources/DSEG14Classic-Regular.ttf "$APP/Contents/Resources/"
+cp Sources/LadderApp/Resources/DSEG-LICENSE.txt "$APP/Contents/Resources/"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

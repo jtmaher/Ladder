@@ -7,9 +7,15 @@ struct LadderApp: App {
 
     init() {
         // Segmented LED font (DSEG, SIL OFL) for the status displays.
-        if let url = Bundle.module.url(forResource: "DSEG14Classic-Regular",
-                                       withExtension: "ttf",
-                                       subdirectory: "Resources") {
+        // Packaged .app: the font sits in Contents/Resources (see package.sh).
+        // `swift run`: fall back to the SPM resource bundle. Bundle.module is
+        // only touched on the fallback path because its accessor fatalErrors
+        // when the bundle is missing.
+        let url = Bundle.main.url(forResource: "DSEG14Classic-Regular", withExtension: "ttf")
+            ?? Bundle.module.url(forResource: "DSEG14Classic-Regular",
+                                 withExtension: "ttf",
+                                 subdirectory: "Resources")
+        if let url {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
     }
