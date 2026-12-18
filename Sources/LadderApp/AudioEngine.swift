@@ -1,5 +1,7 @@
 import AVFoundation
+#if os(macOS)
 import CoreAudio
+#endif
 import Synchronization
 
 struct EngineStats {
@@ -26,6 +28,10 @@ final class AudioEngine: @unchecked Sendable {
 
     /// MIDI thread -> audio thread.
     let midiFIFO = MidiEventFIFO()
+
+    /// On-screen keyboard (main thread) -> audio thread. Separate from
+    /// `midiFIFO` because each FIFO allows only one producer.
+    let keyboardFIFO = MidiEventFIFO()
 
     /// UI -> audio thread, snapshotted once per buffer.
     let params = ParamStore()
@@ -63,7 +69,25 @@ final class AudioEngine: @unchecked Sendable {
 
     private(set) var stats = EngineStats()
 
+    /// Called on the main thread after the engine rebuilt itself (iOS route
+    /// change or interruption), so the UI can refresh `stats`.
+    var onRestart: (() -> Void)?
+
+    private var preferredBufferFrames: UInt32 = 128
+
     func start(preferredBufferFrames: UInt32 = 128) throws {
+        self.preferredBufferFrames = preferredBufferFrames
+        #if os(iOS)
+        try configureSession()
+        observeSession()
+        #endif
+        try buildGraphAndRun()
+    }
+
+    /// Builds the render node for the output's current sample rate and starts
+    /// the engine. Resets all audio-thread state, so it must only run while the
+    /// engine is stopped (first start, or after a configuration change).
+    private func buildGraphAndRun() throws {
         let output = engine.outputNode
         let sampleRate = output.outputFormat(forBus: 0).sampleRate
         guard let format = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 2) else {
@@ -73,6 +97,10 @@ final class AudioEngine: @unchecked Sendable {
         synth = PolySynth(sampleRate: sampleRate)
         fx = FXChain(sampleRate: Float(sampleRate))
         demos = Demos.all(sampleRate: sampleRate)
+        demoCurrent = -1
+        if let old = sourceNode {
+            engine.detach(old)
+        }
 
         let node = AVAudioSourceNode(format: format) { [self] _, _, frameCount, abl -> OSStatus in
             let buffers = UnsafeMutableAudioBufferListPointer(abl)
@@ -83,24 +111,8 @@ final class AudioEngine: @unchecked Sendable {
 
             // Drain pending MIDI events (applied at buffer start; 128 frames of
             // jitter at most, refined to sample-accurate later if audible).
-            while let event = midiFIFO.pop() {
-                switch event.kind {
-                case .noteOn:
-                    synth.noteOn(note: event.note, velocity: event.value)
-                    uiLastNote.store(UInt32(event.note), ordering: .relaxed)
-                    uiLastVelocity.store(event.value.bitPattern, ordering: .relaxed)
-                case .noteOff:
-                    synth.noteOff(note: event.note)
-                case .controlChange:
-                    switch event.note {
-                    case 64: synth.setSustain(event.value >= 0.5)
-                    case 1: modWheel = event.value
-                    default: break
-                    }
-                case .pitchBend:
-                    pitchBend = event.value
-                }
-            }
+            while let event = midiFIFO.pop() { apply(event) }
+            while let event = keyboardFIFO.pop() { apply(event) }
 
             // Test tone fills the buffer, synth mixes on top.
             let gainTarget: Float = toneOn.load(ordering: .relaxed)
@@ -170,10 +182,79 @@ final class AudioEngine: @unchecked Sendable {
         sourceNode = node
 
         engine.prepare()
+        #if os(macOS)
         configureDeviceAndReadStats(preferredBufferFrames: preferredBufferFrames, sampleRate: sampleRate)
+        #else
+        readSessionStats(sampleRate: sampleRate)
+        #endif
         try engine.start()
     }
 
+    /// Audio thread only.
+    private func apply(_ event: MidiEvent) {
+        switch event.kind {
+        case .noteOn:
+            synth.noteOn(note: event.note, velocity: event.value)
+            uiLastNote.store(UInt32(event.note), ordering: .relaxed)
+            uiLastVelocity.store(event.value.bitPattern, ordering: .relaxed)
+        case .noteOff:
+            synth.noteOff(note: event.note)
+        case .controlChange:
+            switch event.note {
+            case 64: synth.setSustain(event.value >= 0.5)
+            case 1: modWheel = event.value
+            default: break
+            }
+        case .pitchBend:
+            pitchBend = event.value
+        }
+    }
+
+    #if os(iOS)
+    /// Playback category mixing with other apps, so you can play along with
+    /// music. Buffer size is a request; iOS decides what it actually grants.
+    private func configureSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playback, options: [.mixWithOthers])
+        try? session.setPreferredSampleRate(48_000)
+        try? session.setPreferredIOBufferDuration(Double(preferredBufferFrames) / 48_000)
+        try session.setActive(true)
+    }
+
+    private func readSessionStats(sampleRate: Double) {
+        let session = AVAudioSession.sharedInstance()
+        stats = EngineStats(sampleRate: sampleRate,
+                            bufferFrames: UInt32((session.ioBufferDuration * sampleRate).rounded()),
+                            deviceLatencyFrames: UInt32((session.outputLatency * sampleRate).rounded()),
+                            safetyOffsetFrames: 0)
+    }
+
+    /// Route changes (headphones, AirPlay) can change the sample rate and stop
+    /// the engine; interruptions (calls, Siri) stop it too. Either way, rebuild
+    /// for the new format and restart.
+    private func observeSession() {
+        let center = NotificationCenter.default
+        center.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine,
+                           queue: .main) { [weak self] _ in
+            self?.restart()
+        }
+        center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil,
+                           queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self?.restart()
+        }
+    }
+
+    private func restart() {
+        engine.stop()
+        try? AVAudioSession.sharedInstance().setActive(true)
+        try? buildGraphAndRun()
+        onRestart?()
+    }
+    #endif
+
+    #if os(macOS)
     /// Requests a small hardware buffer on the output device, then reads back
     /// what the device actually granted plus its intrinsic latencies.
     private func configureDeviceAndReadStats(preferredBufferFrames: UInt32, sampleRate: Double) {
@@ -214,4 +295,5 @@ final class AudioEngine: @unchecked Sendable {
                             deviceLatencyFrames: deviceLatency,
                             safetyOffsetFrames: safetyOffset)
     }
+    #endif
 }

@@ -1,0 +1,45 @@
+# iPad app. Shares Sources/LadderApp with the macOS SwiftPM build.
+# Generate the Xcode project with:  cd iOS && xcodegen
+name: Ladder
+options:
+  bundleIdPrefix: com.jtmaher
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  Ladder:
+    type: application
+    platform: iOS
+    sources:
+      - path: ../Sources/LadderApp
+      - path: Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jtmaher.ladder
+        TARGETED_DEVICE_FAMILY: "2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_STYLE: Automatic
+        # Set your team here (or in Xcode's Signing tab) to run on a device.
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Ladder
+        LSApplicationCategoryType: public.app-category.music
+        UILaunchScreen:
+          UIColorName: ""
+        UIStatusBarHidden: true
+        # Keep sounding when the screen locks or you switch apps.
+        UIBackgroundModes: [audio]
+        # Presets live in Documents; expose them in the Files app.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown

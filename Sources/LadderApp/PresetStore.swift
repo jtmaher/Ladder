@@ -30,14 +30,20 @@ struct Preset: Codable {
     }
 }
 
-/// Reads and writes preset JSON files in Application Support. Main thread only.
+/// Reads and writes preset JSON files in Application Support (macOS) or the
+/// app's Documents folder (iPad, visible in the Files app). Main thread only.
 final class PresetStore {
     let directory: URL
 
     init() {
+        #if os(iOS)
+        let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        directory = documents.appendingPathComponent("Presets", isDirectory: true)
+        #else
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory,
                                                   in: .userDomainMask)[0]
         directory = appSupport.appendingPathComponent("Ladder/Presets", isDirectory: true)
+        #endif
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         installFactoryPresetsIfNeeded()
     }

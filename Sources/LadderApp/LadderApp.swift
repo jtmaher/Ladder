@@ -7,14 +7,16 @@ struct LadderApp: App {
 
     init() {
         // Segmented LED font (DSEG, SIL OFL) for the status displays.
-        // Packaged .app: the font sits in Contents/Resources (see package.sh).
+        // Packaged .app / iPad app: the font sits in the main bundle.
         // `swift run`: fall back to the SPM resource bundle. Bundle.module is
         // only touched on the fallback path because its accessor fatalErrors
-        // when the bundle is missing.
-        let url = Bundle.main.url(forResource: "DSEG14Classic-Regular", withExtension: "ttf")
-            ?? Bundle.module.url(forResource: "DSEG14Classic-Regular",
-                                 withExtension: "ttf",
-                                 subdirectory: "Resources")
+        // when the bundle is missing (and doesn't exist in the Xcode build).
+        var url = Bundle.main.url(forResource: "DSEG14Classic-Regular", withExtension: "ttf")
+        #if SWIFT_PACKAGE
+        url = url ?? Bundle.module.url(forResource: "DSEG14Classic-Regular",
+                                       withExtension: "ttf",
+                                       subdirectory: "Resources")
+        #endif
         if let url {
             CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
         }
@@ -23,12 +25,19 @@ struct LadderApp: App {
     var body: some Scene {
         WindowGroup("Ladder") {
             ContentView(model: model)
+                #if os(macOS)
                 .onAppear {
                     // Launched as a bare SPM executable there is no app bundle,
                     // so promote ourselves to a regular foreground app.
                     NSApp.setActivationPolicy(.regular)
                     NSApp.activate(ignoringOtherApps: true)
                 }
+                #else
+                // Keep system edge gestures from stealing touches meant for the keyboard.
+                .statusBarHidden()
+                .persistentSystemOverlays(.hidden)
+                .defersSystemGestures(on: .all)
+                #endif
         }
         .windowResizability(.contentSize)
     }
@@ -132,6 +141,10 @@ final class EngineModel {
         do {
             try engine.start(preferredBufferFrames: 128)
             stats = engine.stats
+            engine.onRestart = { [weak self] in
+                guard let self else { return }
+                self.stats = self.engine.stats
+            }
         } catch {
             startupError = error.localizedDescription
             return

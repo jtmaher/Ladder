@@ -29,6 +29,7 @@ Apple's built-in frameworks — no third-party dependencies.
 - **SwiftUI** front end with custom knob controls, a play-mode patch bank, and a
   live FFT waterfall (Accelerate/vDSP)
 - Presets are plain JSON in `~/Library/Application Support/Ladder/Presets/`
+  (on iPad: the app's Documents folder)
 
 ## Building
 
@@ -41,3 +42,19 @@ Scripts/package.sh            # build dist/Ladder.app
 
 Plug in a USB MIDI keyboard and play — sources are picked up automatically,
 including hot-plug.
+
+### iPad
+
+The same sources build as an iPad app (iPadOS 18+), generated with
+[XcodeGen](https://github.com/yonaskolb/XcodeGen):
+
+```sh
+brew install xcodegen
+cd iOS && xcodegen && open Ladder.xcodeproj
+```
+
+Pick your team under Signing & Capabilities to run on a device. The iPad build
+adds a multi-touch keyboard (strike lower on a key for more velocity, HOLD acts
+as a sustain pedal) and scales the panel to fit the screen. USB MIDI keyboards
+work through a USB-C adapter. Presets live in the app's Documents folder, visible
+in the Files app under *On My iPad → Ladder*.

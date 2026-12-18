@@ -6,6 +6,33 @@ struct ContentView: View {
     @State private var saveAsName = ""
 
     var body: some View {
+        root
+            .background(Theme.bg)
+            .preferredColorScheme(.dark)
+            .alert("Save preset as", isPresented: $showingSaveAs) {
+                TextField("Preset name", text: $saveAsName)
+                Button("Save") { model.savePreset(named: saveAsName) }
+                Button("Cancel", role: .cancel) {}
+            }
+    }
+
+    #if os(iOS)
+    /// The panel is laid out at fixed desktop sizes, so on iPad it's scaled to
+    /// fit whatever space is left above the full-width touch keyboard.
+    private var root: some View {
+        VStack(spacing: 0) {
+            FitToSpace { panel }
+            TouchKeyboard(fifo: model.engine.keyboardFIFO)
+                .frame(height: 190)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 12)
+        }
+    }
+    #else
+    private var root: some View { panel }
+    #endif
+
+    private var panel: some View {
         VStack(spacing: 12) {
             headerBar
             presetBar
@@ -25,13 +52,6 @@ struct ContentView: View {
         }
         .padding(16)
         .fixedSize()
-        .background(Theme.bg)
-        .preferredColorScheme(.dark)
-        .alert("Save preset as", isPresented: $showingSaveAs) {
-            TextField("Preset name", text: $saveAsName)
-            Button("Save") { model.savePreset(named: saveAsName) }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     // MARK: - Header
